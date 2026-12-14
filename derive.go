@@ -206,10 +206,71 @@ func isInterfaceOrPtrToInterface(t reflect.Type) bool {
 	return false
 }
 
+func hasEmbeddedInterface(t, iface reflect.Type) bool {
+	return hasEmbeddedInterfaceSeen(t, iface, make(map[reflect.Type]bool))
+}
+
+func hasEmbeddedInterfaceSeen(t, iface reflect.Type, seen map[reflect.Type]bool) bool {
+	if t == nil {
+		return false
+	}
+	for t.Kind() == reflect.Pointer {
+		if seen[t] {
+			return false
+		}
+		seen[t] = true
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct || seen[t] {
+		return false
+	}
+	seen[t] = true
+	for i := 0; i < t.NumField(); i++ {
+		sf := t.Field(i)
+		if !sf.Anonymous {
+			continue
+		}
+		ft := sf.Type
+		if ft.Kind() == reflect.Interface && ft.Implements(iface) {
+			return true
+		}
+		if hasEmbeddedInterfaceSeen(ft, iface, seen) {
+			return true
+		}
+	}
+	return false
+}
+
+func safeCallSchemaNamer(namer SchemaNamer, guarded bool) (name string, ok bool) {
+	if guarded {
+		defer func() {
+			if recover() != nil {
+				name = ""
+				ok = false
+			}
+		}()
+	}
+	name = namer.OpenAPISchemaName()
+	return name, name != ""
+}
+
+func safeCallSchemaProvider(provider SchemaProvider, guarded bool) (raw any, ok bool) {
+	if guarded {
+		defer func() {
+			if recover() != nil {
+				raw = nil
+				ok = false
+			}
+		}()
+	}
+	return provider.OpenAPISchema(), true
+}
+
 func customSchemaName(t reflect.Type) (string, bool) {
 	if t == nil || isInterfaceOrPtrToInterface(t) {
 		return "", false
 	}
+	guarded := hasEmbeddedInterface(t, schemaNamerTyp)
 	if t.Implements(schemaNamerTyp) {
 		var val reflect.Value
 		if t.Kind() == reflect.Pointer {
@@ -217,13 +278,13 @@ func customSchemaName(t reflect.Type) (string, bool) {
 		} else {
 			val = reflect.Zero(t)
 		}
-		if name := val.Interface().(SchemaNamer).OpenAPISchemaName(); name != "" {
+		if name, ok := safeCallSchemaNamer(val.Interface().(SchemaNamer), guarded); ok {
 			return name, true
 		}
 	}
 	if t.Kind() != reflect.Pointer && reflect.PointerTo(t).Implements(schemaNamerTyp) {
 		val := reflect.New(t)
-		if name := val.Interface().(SchemaNamer).OpenAPISchemaName(); name != "" {
+		if name, ok := safeCallSchemaNamer(val.Interface().(SchemaNamer), guarded); ok {
 			return name, true
 		}
 	}
@@ -234,17 +295,24 @@ func customSchemaValue(t reflect.Type) (any, bool, error) {
 	if t == nil || isInterfaceOrPtrToInterface(t) {
 		return nil, false, nil
 	}
-	var raw any
+	guarded := hasEmbeddedInterface(t, schemaProviderTyp)
+	var (
+		raw any
+		ok  bool
+	)
 	switch {
 	case t.Implements(schemaProviderTyp):
 		if t.Kind() == reflect.Pointer {
-			raw = reflect.New(t.Elem()).Interface().(SchemaProvider).OpenAPISchema()
+			raw, ok = safeCallSchemaProvider(reflect.New(t.Elem()).Interface().(SchemaProvider), guarded)
 		} else {
-			raw = reflect.Zero(t).Interface().(SchemaProvider).OpenAPISchema()
+			raw, ok = safeCallSchemaProvider(reflect.Zero(t).Interface().(SchemaProvider), guarded)
 		}
 	case t.Kind() != reflect.Pointer && reflect.PointerTo(t).Implements(schemaProviderTyp):
-		raw = reflect.New(t).Interface().(SchemaProvider).OpenAPISchema()
+		raw, ok = safeCallSchemaProvider(reflect.New(t).Interface().(SchemaProvider), guarded)
 	default:
+		return nil, false, nil
+	}
+	if !ok {
 		return nil, false, nil
 	}
 	normalized, err := normalizeSchemaInput(raw)
@@ -448,6 +516,15 @@ func (d *schemaDeriver) deriveType(t reflect.Type, isRoot bool) (any, error) {
 	case reflect.Pointer:
 		if _, err := unwrapPointers(t); err != nil {
 			return nil, err
+		}
+		if !isRoot && t.Name() != "" && isRecursiveType(t) {
+			return d.registerNamedDef(t, func(string) (any, error) {
+				inner, err := d.deriveType(t.Elem(), false)
+				if err != nil {
+					return nil, err
+				}
+				return makeNullable(inner), nil
+			})
 		}
 		inner, err := d.deriveType(t.Elem(), false)
 		if err != nil {
@@ -819,27 +896,33 @@ func (d *schemaDeriver) deriveStruct(t reflect.Type) (any, error) {
 	var required []string
 
 	for _, f := range fields {
+		rawOpenAPITag := f.field.Tag.Get("openapi")
+		if rawOpenAPITag == "-" {
+			continue
+		}
+
 		isPointer := f.field.Type.Kind() == reflect.Pointer
 		baseType := f.field.Type
 		if isPointer {
 			baseType = baseType.Elem()
 		}
-		unwrappedBase, err := unwrapPointers(baseType)
-		if err != nil {
-			return nil, fmt.Errorf("%s.%s: %w", t.Name(), f.field.Name, err)
-		}
-		asString := f.asString && isJSONStringEncodable(unwrappedBase)
+		// Go encoding/json applies ",string" only to scalar types and single pointers (*T),
+		// not double pointers (**T).
+		asString := f.asString && isJSONStringEncodable(baseType)
 
 		tagType := f.field.Type
 		if asString {
 			tagType = reflect.TypeFor[string]()
 		}
-		tagSpec, err := parseOpenAPITag(f.field.Tag.Get("openapi"), tagType)
+		tagSpec, err := parseOpenAPITag(rawOpenAPITag, tagType)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s.%s: %w", ErrInvalidTag, t.Name(), f.field.Name, err)
 		}
 		if tagSpec.omit {
 			continue
+		}
+		if _, err := unwrapPointers(baseType); err != nil {
+			return nil, fmt.Errorf("%s.%s: %w", t.Name(), f.field.Name, err)
 		}
 
 		nullable := isPointer || tagSpec.nullable
@@ -847,6 +930,13 @@ func (d *schemaDeriver) deriveStruct(t reflect.Type) (any, error) {
 		var fieldSchema any
 		if asString {
 			fieldSchema = map[string]any{"type": "string"}
+		} else if isPointer && f.field.Type.Name() != "" && isRecursiveType(f.field.Type) {
+			fieldSchema, err = d.deriveType(f.field.Type, false)
+			if err != nil {
+				return nil, fmt.Errorf("%s.%s: %w", t.Name(), f.field.Name, err)
+			}
+			// Named recursive pointer definition already encodes nullability.
+			nullable = tagSpec.nullable
 		} else {
 			fieldSchema, err = d.deriveType(baseType, false)
 			if err != nil {

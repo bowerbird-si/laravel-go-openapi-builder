@@ -587,10 +587,17 @@ func TestValidatorRejectsNilItemsTypedMapRefsBadArrayIndicesAndRespectsEmbeddedI
 		t.Fatalf("typed map dangling $ref err = %v, want ErrDanglingSchemaRef", err)
 	}
 
-	// Non-object/non-bool root schema must be rejected.
+	// Non-object/non-bool root or nested schema must be rejected.
 	nonSchema := baseDoc().AddSchema("Bad", "not-a-schema")
 	if err := nonSchema.Validate(); !errors.Is(err, openapibuilder.ErrInvalidSchemaType) {
 		t.Fatalf("non-schema value err = %v, want ErrInvalidSchemaType", err)
+	}
+	badNested := baseDoc().AddSchema("BadNested", map[string]any{
+		"type":       "object",
+		"properties": map[string]any{"x": 1},
+	})
+	if err := badNested.Validate(); !errors.Is(err, openapibuilder.ErrInvalidSchemaType) {
+		t.Fatalf("bad nested schema err = %v, want ErrInvalidSchemaType", err)
 	}
 
 	// RFC 6901 array indices must reject leading zeros and sign prefixes.

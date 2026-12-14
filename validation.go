@@ -325,6 +325,9 @@ func validateSchema(doc *Document, schema any) error {
 }
 
 func validateNormalizedSchema(doc *Document, schema any) error {
+	if !isSchemaValue(schema) {
+		return fmt.Errorf("%w: schema must be a JSON object or boolean, got %T", ErrInvalidSchemaType, schema)
+	}
 	obj, ok := schema.(map[string]any)
 	if !ok {
 		return nil

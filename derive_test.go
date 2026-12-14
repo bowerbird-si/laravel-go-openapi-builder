@@ -588,3 +588,83 @@ func TestReflectionMatchesEncodingJSONFidelity(t *testing.T) {
 	}
 	assertValidOpenAPI31(t, out)
 }
+
+type mixedRecursive *[]mixedRecursive
+
+type holderWithMixed struct {
+	Value mixedRecursive `json:"value"`
+}
+
+type embeddedProviderStruct struct {
+	openapibuilder.SchemaProvider
+	Title string `json:"title"`
+}
+
+type embeddedNamerStruct struct {
+	openapibuilder.SchemaNamer
+	Title string `json:"title"`
+}
+
+type doublePtrStringStruct struct {
+	Count **int `json:"count,string"` //lint:ignore SA5008 exercises encoding/json ignoring ,string on double pointers
+}
+
+type omittedCyclicFieldStruct struct {
+	Ignored cyclicPointer `json:"ignored" openapi:"-"`
+	Title   string        `json:"title"`
+}
+
+func TestRecheckEdgeCases(t *testing.T) {
+	doc := openapibuilder.NewDocument("Recheck", "1.0")
+
+	// 1. Named recursive pointer through unnamed slice (type Mixed *[]Mixed).
+	if _, err := openapibuilder.RegisterSchema[mixedRecursive](doc); err != nil {
+		t.Fatalf("RegisterSchema[mixedRecursive]: %v", err)
+	}
+	if _, err := openapibuilder.RegisterSchema[holderWithMixed](doc); err != nil {
+		t.Fatalf("RegisterSchema[holderWithMixed]: %v", err)
+	}
+
+	// 2. Embedded SchemaProvider / SchemaNamer interfaces must not panic.
+	if _, err := openapibuilder.RegisterSchema[embeddedProviderStruct](doc); err != nil {
+		t.Fatalf("RegisterSchema[embeddedProviderStruct]: %v", err)
+	}
+	if _, err := openapibuilder.RegisterSchema[embeddedNamerStruct](doc); err != nil {
+		t.Fatalf("RegisterSchema[embeddedNamerStruct]: %v", err)
+	}
+
+	// 3. Double pointer with ",string" marshals as a number in encoding/json, not a string.
+	v := 1
+	pv := &v
+	rawJSON, err := json.Marshal(doublePtrStringStruct{Count: &pv})
+	if err != nil {
+		t.Fatalf("json.Marshal doublePtr: %v", err)
+	}
+	if string(rawJSON) != `{"count":1}` {
+		t.Fatalf("unexpected doublePtr json.Marshal: %s", rawJSON)
+	}
+	dpName, err := openapibuilder.RegisterSchema[doublePtrStringStruct](doc)
+	if err != nil {
+		t.Fatalf("RegisterSchema[doublePtrStringStruct]: %v", err)
+	}
+	countSchema := doc.Components.Schemas[dpName].(map[string]any)["properties"].(map[string]any)["count"].(map[string]any)
+	if !reflect.DeepEqual(countSchema["type"], []any{"integer", "null"}) {
+		t.Fatalf("double pointer ,string type = %#v, want [integer null]", countSchema["type"])
+	}
+
+	// 4. Cyclic pointer field omitted with openapi:"-" should succeed cleanly.
+	omitName, err := openapibuilder.RegisterSchema[omittedCyclicFieldStruct](doc)
+	if err != nil {
+		t.Fatalf("RegisterSchema[omittedCyclicFieldStruct]: %v", err)
+	}
+	omitProps := doc.Components.Schemas[omitName].(map[string]any)["properties"].(map[string]any)
+	if _, exists := omitProps["ignored"]; exists {
+		t.Fatalf("omitted cyclic field should not appear in properties")
+	}
+
+	out, err := doc.ToJSON()
+	if err != nil {
+		t.Fatalf("ToJSON: %v", err)
+	}
+	assertValidOpenAPI31(t, out)
+}
