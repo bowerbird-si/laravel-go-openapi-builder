@@ -42,3 +42,19 @@ func Example() {
 		len(doc.Paths), len(doc.Components.Schemas), len(out))
 	// Output: OpenAPI 3.1.0 | 1 path | 1 schema | 776 bytes
 }
+
+func ExampleNewInfo() {
+	info := openapibuilder.NewInfo("Books", "1.0")
+	fmt.Println(info.Title, info.Version)
+	// Output: Books 1.0
+}
+
+func ExampleRegisterSchema() {
+	doc := openapibuilder.NewDocument("Library", "1.0")
+	name, err := openapibuilder.RegisterSchema[bookPayload](doc)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(name)
+	// Output: bookPayload
+}

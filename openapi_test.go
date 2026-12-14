@@ -568,3 +568,61 @@ func TestCoreHTTPHandler(t *testing.T) {
 		t.Fatalf("POST status=%d Allow=%q", postRec.Code, postRec.Header().Get("Allow"))
 	}
 }
+
+func TestValidatorRejectsNilItemsTypedMapRefsBadArrayIndicesAndRespectsEmbeddedID(t *testing.T) {
+	nilPathDoc := baseDoc()
+	nilPathDoc.Paths["/books"] = nil
+	if err := nilPathDoc.Validate(); !errors.Is(err, openapibuilder.ErrInvalidPath) {
+		t.Fatalf("nil PathItem err = %v, want ErrInvalidPath", err)
+	}
+
+	nilRespDoc := baseDoc().AddOperation(openapibuilder.MethodGet, "/books", openapibuilder.NewOperation().WithResponse("200", nil))
+	if err := nilRespDoc.Validate(); !errors.Is(err, openapibuilder.ErrEmptyResponses) {
+		t.Fatalf("nil Response err = %v, want ErrEmptyResponses", err)
+	}
+
+	// Dangling $ref inside a typed Go map[string]string must be caught.
+	typedMapRef := baseDoc().AddSchema("Broken", map[string]string{"$ref": "#/components/schemas/Missing"})
+	if err := typedMapRef.Validate(); !errors.Is(err, openapibuilder.ErrDanglingSchemaRef) {
+		t.Fatalf("typed map dangling $ref err = %v, want ErrDanglingSchemaRef", err)
+	}
+
+	// Non-object/non-bool root schema must be rejected.
+	nonSchema := baseDoc().AddSchema("Bad", "not-a-schema")
+	if err := nonSchema.Validate(); !errors.Is(err, openapibuilder.ErrInvalidSchemaType) {
+		t.Fatalf("non-schema value err = %v, want ErrInvalidSchemaType", err)
+	}
+
+	// RFC 6901 array indices must reject leading zeros and sign prefixes.
+	arrSchema := map[string]any{
+		"type":        "array",
+		"prefixItems": []any{map[string]any{"type": "string"}, map[string]any{"type": "integer"}},
+	}
+	for _, badIdx := range []string{"01", "+1", "-0"} {
+		badArrRef := baseDoc().
+			AddSchema("Tuple", arrSchema).
+			AddSchema("BadIdx", map[string]any{"$ref": "#/components/schemas/Tuple/prefixItems/" + badIdx})
+		if err := badArrRef.Validate(); !errors.Is(err, openapibuilder.ErrDanglingSchemaRef) {
+			t.Fatalf("array index %q err = %v, want ErrDanglingSchemaRef", badIdx, err)
+		}
+	}
+	goodArrRef := baseDoc().
+		AddSchema("Tuple", arrSchema).
+		AddSchema("GoodIdx", map[string]any{"$ref": "#/components/schemas/Tuple/prefixItems/0"})
+	if err := goodArrRef.Validate(); err != nil {
+		t.Fatalf("valid array index 0 err = %v", err)
+	}
+
+	// Embedded $id resource keeps its own fragment resolution scope.
+	embeddedID := baseDoc().AddSchema("Embedded", map[string]any{
+		"$id": "https://example.com/schemas/embedded.json",
+		"properties": map[string]any{
+			"local": map[string]any{"$ref": "#/components/schemas/LocalOnly"},
+		},
+	})
+	raw, err := embeddedID.ToJSON()
+	if err != nil {
+		t.Fatalf("embedded $id ToJSON err = %v", err)
+	}
+	assertValidOpenAPI31(t, raw)
+}

@@ -22,7 +22,7 @@ text = "The root openapibuilder package uses only the Go standard library and in
 title = "Import Laravel Routes and Derive Schemas"
 text = "Introspect a Laravel for Go v0.3 router, register Go struct schemas, enrich an operation, and emit validated OpenAPI 3.1.0 JSON."
 lang = "go"
-code = """
+code = '''
 package main
 
 import (
@@ -68,13 +68,13 @@ func main() {
 	out, _ := doc.ToJSON()
 	fmt.Printf("%d bytes\n", len(out))
 }
-"""
+'''
 
 [[example]]
 title = "Standalone Document with net/http"
 text = "Build a validated OpenAPI 3.1.0 document and mount it on http.ServeMux using only the framework-free root package."
 lang = "go"
-code = """
+code = '''
 package main
 
 import (
@@ -103,4 +103,4 @@ func main() {
 	handler, _ := doc.Handler()
 	http.Handle("/openapi.json", handler)
 }
-"""
+'''

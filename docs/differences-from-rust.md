@@ -14,7 +14,7 @@ Both packages produce the same deterministic OpenAPI 3.1.0 JSON structure, apply
 | Error representation | Non-exhaustive `OpenApiError` enum | Exported sentinel errors (`ErrEmptyTitle`, `ErrDanglingSchemaRef`, `ErrInvalidTag`, `ErrInvalidSchemaType`, `ErrNilDocument`, `laravelopenapibuilder.ErrNilRouter`, etc.) matched with `errors.Is` |
 | Additional validation | Validates title, version, paths, params, responses, refs, security, component names | Also validates mutually exclusive `License.Identifier` vs `License.URL`, valid `ParameterLocation`, valid `HTTPMethod` map keys, and complete `SecurityScheme` values |
 | Standalone HTTP handler | Framework serving helpers only (`openapi_response`, `serve_openapi_json`) | Root package also provides `(*Document).Handler() (http.Handler, error)` for `net/http` without importing Laravel |
-| OpenAPI 3.1 meta-schema tests | Structural and golden unit tests | Golden tests matching Rust outputs plus offline validation of generated documents against the official OpenAPI 3.1.0 meta-schema (`testdata/oas31/`, Apache-2.0) |
+| OpenAPI 3.1 meta-schema tests | Structural and golden unit tests | Golden tests matching Rust outputs plus offline structural validation of generated documents against the official OpenAPI 3.1.0 meta-schema (`testdata/oas31/`, Apache-2.0) |
 
 ## Third-party libraries and licences
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -18,7 +19,8 @@ import (
 // [ServeOpenAPIJSON].
 const OpenAPIJSONContentType = openapibuilder.OpenAPIJSONContentType
 
-// ErrNilRouter is returned when [ServeOpenAPIJSON] is given a nil *routing.Router.
+// ErrNilRouter is returned when [ServeOpenAPIJSON] or [ImportRoutes] receives a
+// nil router or nil [RouteSource] (including a typed nil pointer).
 var ErrNilRouter = errors.New("laravelopenapibuilder: router is nil")
 
 // RouteSource provides registered Laravel for Go routes for introspection.
@@ -104,11 +106,23 @@ func ImportRoutes(
 	if doc == nil {
 		return 0, openapibuilder.ErrNilDocument
 	}
-	var routes []web.Route
-	if source != nil {
-		routes = source.Routes()
+	if isNilRouteSource(source) {
+		return 0, ErrNilRouter
 	}
-	return ImportRouteList(doc, routes, options)
+	return ImportRouteList(doc, source.Routes(), options)
+}
+
+func isNilRouteSource(source RouteSource) bool {
+	if source == nil {
+		return true
+	}
+	v := reflect.ValueOf(source)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map, reflect.Func, reflect.Chan:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 // ImportRouteList imports routes from a slice of [web.Route] values, returning
@@ -213,7 +227,15 @@ func renderedResponse(body []byte) *web.Response {
 }
 
 func normalizePrefix(prefix string) string {
-	return "/" + strings.Trim(prefix, "/")
+	trimmed := strings.Trim(prefix, "/")
+	if trimmed == "" {
+		return "/"
+	}
+	parts := strings.Split(trimmed, "/")
+	for i, part := range parts {
+		parts[i] = encodeStaticText(part)
+	}
+	return "/" + strings.Join(parts, "/")
 }
 
 func matchesPrefix(path, prefix string) bool {

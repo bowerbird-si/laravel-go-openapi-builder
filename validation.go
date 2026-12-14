@@ -1,6 +1,8 @@
 package openapibuilder
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -140,7 +142,7 @@ func validateDocument(doc *Document) error {
 		shapes[shape] = path
 
 		if item == nil {
-			continue
+			return fmt.Errorf("%w: path %q has nil PathItem", ErrInvalidPath, path)
 		}
 		shared, err := validateParameters(doc, path, names, item.Parameters)
 		if err != nil {
@@ -194,7 +196,7 @@ func validateDocument(doc *Document) error {
 					return fmt.Errorf("%w: %q on %s %q", ErrInvalidStatusCode, status, method, path)
 				}
 				if resp == nil {
-					continue
+					return fmt.Errorf("%w: status %q on %s %q has nil Response", ErrEmptyResponses, status, method, path)
 				}
 				for _, headerName := range sortedMapKeys(resp.Headers) {
 					if err := validateSchema(doc, resp.Headers[headerName].Schema.value); err != nil {
@@ -312,8 +314,24 @@ func validateSecurity(doc *Document, alternatives []SecurityRequirement) error {
 }
 
 func validateSchema(doc *Document, schema any) error {
+	normalized, err := normalizeSchemaInput(schema)
+	if err != nil {
+		return err
+	}
+	if !isSchemaValue(normalized) {
+		return fmt.Errorf("%w: schema must be a JSON object or boolean, got %T", ErrInvalidSchemaType, schema)
+	}
+	return validateNormalizedSchema(doc, normalized)
+}
+
+func validateNormalizedSchema(doc *Document, schema any) error {
 	obj, ok := schema.(map[string]any)
 	if !ok {
+		return nil
+	}
+	// Embedded resources declare their own reference base and dialect; do not
+	// resolve their local fragments against the outer OpenAPI document.
+	if _, hasID := obj["$id"]; hasID {
 		return nil
 	}
 	for _, keyword := range []string{"$ref", "$dynamicRef"} {
@@ -333,7 +351,11 @@ func validateSchema(doc *Document, schema any) error {
 					if !exists {
 						return fmt.Errorf("%w: %q", ErrDanglingSchemaRef, ref)
 					}
-					target, found := resolvePointer(root, suffix)
+					normalizedRoot, err := normalizeSchemaInput(root)
+					if err != nil {
+						return err
+					}
+					target, found := resolvePointer(normalizedRoot, suffix)
 					if !found || !isSchemaValue(target) {
 						return fmt.Errorf("%w: %q", ErrDanglingSchemaRef, ref)
 					}
@@ -346,13 +368,13 @@ func validateSchema(doc *Document, schema any) error {
 		val := obj[key]
 		switch schemaChildrenKind(key) {
 		case childrenOne:
-			if err := validateSchema(doc, val); err != nil {
+			if err := validateNormalizedSchema(doc, val); err != nil {
 				return err
 			}
 		case childrenMap:
 			if entries, ok := val.(map[string]any); ok {
 				for _, childKey := range sortedMapKeys(entries) {
-					if err := validateSchema(doc, entries[childKey]); err != nil {
+					if err := validateNormalizedSchema(doc, entries[childKey]); err != nil {
 						return err
 					}
 				}
@@ -360,7 +382,7 @@ func validateSchema(doc *Document, schema any) error {
 		case childrenArray:
 			if entries, ok := val.([]any); ok {
 				for _, child := range entries {
-					if err := validateSchema(doc, child); err != nil {
+					if err := validateNormalizedSchema(doc, child); err != nil {
 						return err
 					}
 				}
@@ -368,6 +390,30 @@ func validateSchema(doc *Document, schema any) error {
 		}
 	}
 	return nil
+}
+
+// normalizeSchemaInput converts arbitrary Go values (including typed maps such
+// as map[string]string) into standard JSON tree types while preserving exact
+// numbers via json.Number.
+func normalizeSchemaInput(v any) (any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	switch v.(type) {
+	case bool:
+		return v, nil
+	}
+	b, err := marshalCompact(v)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSerialization, err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var out any
+	if err := dec.Decode(&out); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSerialization, err)
+	}
+	return out, nil
 }
 
 func isSchemaValue(v any) bool {
@@ -450,8 +496,8 @@ func resolvePointer(root any, pointer string) (any, bool) {
 			}
 			cur = next
 		case []any:
-			idx, err := strconv.Atoi(token)
-			if err != nil || idx < 0 || idx >= len(node) {
+			idx, ok := parseRFC6901ArrayIndex(token)
+			if !ok || idx >= len(node) {
 				return nil, false
 			}
 			cur = node[idx]
@@ -460,6 +506,30 @@ func resolvePointer(root any, pointer string) (any, bool) {
 		}
 	}
 	return cur, true
+}
+
+// parseRFC6901ArrayIndex parses a JSON Pointer array index: "0" or a non-zero
+// unsigned decimal integer without leading zeros or sign characters.
+func parseRFC6901ArrayIndex(token string) (int, bool) {
+	if token == "" {
+		return 0, false
+	}
+	if token == "0" {
+		return 0, true
+	}
+	if token[0] < '1' || token[0] > '9' {
+		return 0, false
+	}
+	for i := 1; i < len(token); i++ {
+		if token[i] < '0' || token[i] > '9' {
+			return 0, false
+		}
+	}
+	idx, err := strconv.Atoi(token)
+	if err != nil || idx < 0 {
+		return 0, false
+	}
+	return idx, true
 }
 
 func encodeFragment(fragment string) string {

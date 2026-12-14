@@ -180,15 +180,34 @@ func allocateName(used map[string]struct{}, base string) string {
 	}
 }
 
-func unwrapPointers(t reflect.Type) reflect.Type {
+func unwrapPointers(t reflect.Type) (reflect.Type, error) {
+	seen := make(map[reflect.Type]bool)
 	for t != nil && t.Kind() == reflect.Pointer {
+		if seen[t] {
+			return nil, fmt.Errorf("%w: cyclic pointer type %s", ErrInvalidSchemaType, t)
+		}
+		seen[t] = true
 		t = t.Elem()
 	}
-	return t
+	return t, nil
+}
+
+func isInterfaceOrPtrToInterface(t reflect.Type) bool {
+	if t == nil {
+		return false
+	}
+	if t.Kind() == reflect.Interface {
+		return true
+	}
+	if t.Kind() == reflect.Pointer {
+		base, err := unwrapPointers(t)
+		return err != nil || (base != nil && base.Kind() == reflect.Interface)
+	}
+	return false
 }
 
 func customSchemaName(t reflect.Type) (string, bool) {
-	if t == nil {
+	if t == nil || isInterfaceOrPtrToInterface(t) {
 		return "", false
 	}
 	if t.Implements(schemaNamerTyp) {
@@ -212,7 +231,7 @@ func customSchemaName(t reflect.Type) (string, bool) {
 }
 
 func customSchemaValue(t reflect.Type) (any, bool, error) {
-	if t == nil {
+	if t == nil || isInterfaceOrPtrToInterface(t) {
 		return nil, false, nil
 	}
 	var raw any
@@ -228,33 +247,39 @@ func customSchemaValue(t reflect.Type) (any, bool, error) {
 	default:
 		return nil, false, nil
 	}
-	normalized, err := normalizeSchemaValue(raw)
+	normalized, err := normalizeSchemaInput(raw)
 	if err != nil {
 		return nil, true, err
+	}
+	if !isSchemaValue(normalized) {
+		return nil, true, fmt.Errorf("%w: SchemaProvider %s must return a JSON Schema object or boolean", ErrInvalidSchemaType, t)
 	}
 	return normalized, true, nil
 }
 
-func normalizeSchemaValue(raw any) (any, error) {
-	b, err := marshalCompact(raw)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSerialization, err)
-	}
-	var out any
-	if err := json.Unmarshal(b, &out); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrSerialization, err)
-	}
-	return out, nil
+func defaultSchemaName(t reflect.Type) string {
+	return defaultSchemaNameSeen(t, make(map[reflect.Type]bool))
 }
 
-func defaultSchemaName(t reflect.Type) string {
+func defaultSchemaNameSeen(t reflect.Type, seen map[reflect.Type]bool) string {
+	if t == nil || seen[t] {
+		return "Schema"
+	}
+	seen[t] = true
 	if name, ok := customSchemaName(t); ok {
 		return name
 	}
-	t = unwrapPointers(t)
-	if t == nil {
+	if t.Kind() == reflect.Pointer && t.Name() != "" {
+		return cleanGenericTypeName(t.Name())
+	}
+	base, err := unwrapPointers(t)
+	if err != nil || base == nil {
+		if t.Name() != "" {
+			return cleanGenericTypeName(t.Name())
+		}
 		return "Schema"
 	}
+	t = base
 	if name, ok := customSchemaName(t); ok {
 		return name
 	}
@@ -266,9 +291,9 @@ func defaultSchemaName(t reflect.Type) string {
 		if t.Elem().Kind() == reflect.Uint8 && t.Elem().Name() == "uint8" {
 			return "Bytes"
 		}
-		return "Array_of_" + defaultSchemaName(t.Elem())
+		return "Array_of_" + defaultSchemaNameSeen(t.Elem(), seen)
 	case reflect.Map:
-		return "Map_of_" + defaultSchemaName(t.Elem())
+		return "Map_of_" + defaultSchemaNameSeen(t.Elem(), seen)
 	case reflect.Struct:
 		return "Object"
 	case reflect.Interface:
@@ -318,7 +343,10 @@ func deriveRootSchema(t reflect.Type) (any, error) {
 	if custom, ok, err := customSchemaValue(t); ok {
 		return custom, err
 	}
-	base := unwrapPointers(t)
+	base, err := unwrapPointers(t)
+	if err != nil {
+		return nil, err
+	}
 	if custom, ok, err := customSchemaValue(base); ok {
 		return custom, err
 	}
@@ -347,14 +375,58 @@ func deriveRootSchema(t reflect.Type) (any, error) {
 	return root, nil
 }
 
+func isRecursiveType(target reflect.Type) bool {
+	return reachesType(target, target, make(map[reflect.Type]bool), true)
+}
+
+func reachesType(cur, target reflect.Type, visited map[reflect.Type]bool, start bool) bool {
+	if cur == nil {
+		return false
+	}
+	if !start && cur == target {
+		return true
+	}
+	if visited[cur] {
+		return false
+	}
+	visited[cur] = true
+	switch cur.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Array:
+		return reachesType(cur.Elem(), target, visited, false)
+	case reflect.Map:
+		return reachesType(cur.Elem(), target, visited, false)
+	case reflect.Struct:
+		for i := 0; i < cur.NumField(); i++ {
+			sf := cur.Field(i)
+			if sf.PkgPath != "" && !sf.Anonymous {
+				continue
+			}
+			if reachesType(sf.Type, target, visited, false) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (d *schemaDeriver) deriveType(t reflect.Type, isRoot bool) (any, error) {
 	if !isRoot {
+		if t == d.rootType {
+			return map[string]any{"$ref": "#"}, nil
+		}
+		if defName, ok := d.typeToDef[t]; ok {
+			return map[string]any{"$ref": "#/$defs/" + encodeFragment(escapeToken(defName))}, nil
+		}
 		if custom, ok, err := customSchemaValue(t); ok {
 			if err != nil {
 				return nil, err
 			}
 			if t.Name() != "" {
-				return d.registerNamedDef(t, func() (any, error) { return custom, nil })
+				return d.registerNamedDef(t, func(defName string) (any, error) {
+					rebased := cloneJSONValue(custom)
+					rebaseLocalReferences(rebased, "/$defs/"+escapeToken(defName))
+					return rebased, nil
+				})
 			}
 			return custom, nil
 		}
@@ -374,6 +446,9 @@ func (d *schemaDeriver) deriveType(t reflect.Type, isRoot bool) (any, error) {
 
 	switch t.Kind() {
 	case reflect.Pointer:
+		if _, err := unwrapPointers(t); err != nil {
+			return nil, err
+		}
 		inner, err := d.deriveType(t.Elem(), false)
 		if err != nil {
 			return nil, err
@@ -415,6 +490,15 @@ func (d *schemaDeriver) deriveType(t reflect.Type, isRoot bool) (any, error) {
 		if t.Elem().Kind() == reflect.Uint8 && t.Elem().Name() == "uint8" {
 			return map[string]any{"type": "string", "contentEncoding": "base64"}, nil
 		}
+		if !isRoot && t.Name() != "" && isRecursiveType(t) {
+			return d.registerNamedDef(t, func(string) (any, error) {
+				itemSchema, err := d.deriveType(t.Elem(), false)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"type": "array", "items": itemSchema}, nil
+			})
+		}
 		itemSchema, err := d.deriveType(t.Elem(), false)
 		if err != nil {
 			return nil, err
@@ -422,6 +506,21 @@ func (d *schemaDeriver) deriveType(t reflect.Type, isRoot bool) (any, error) {
 		return map[string]any{"type": "array", "items": itemSchema}, nil
 
 	case reflect.Array:
+		if !isRoot && t.Name() != "" && isRecursiveType(t) {
+			return d.registerNamedDef(t, func(string) (any, error) {
+				itemSchema, err := d.deriveType(t.Elem(), false)
+				if err != nil {
+					return nil, err
+				}
+				length := float64(t.Len())
+				return map[string]any{
+					"type":     "array",
+					"items":    itemSchema,
+					"minItems": length,
+					"maxItems": length,
+				}, nil
+			})
+		}
 		itemSchema, err := d.deriveType(t.Elem(), false)
 		if err != nil {
 			return nil, err
@@ -438,6 +537,18 @@ func (d *schemaDeriver) deriveType(t reflect.Type, isRoot bool) (any, error) {
 		if !isValidJSONMapKey(t.Key()) {
 			return nil, fmt.Errorf("%w: unsupported map key type %s", ErrInvalidSchemaType, t.Key())
 		}
+		if !isRoot && t.Name() != "" && isRecursiveType(t) {
+			return d.registerNamedDef(t, func(string) (any, error) {
+				valSchema, err := d.deriveType(t.Elem(), false)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{
+					"type":                 "object",
+					"additionalProperties": valSchema,
+				}, nil
+			})
+		}
 		valSchema, err := d.deriveType(t.Elem(), false)
 		if err != nil {
 			return nil, err
@@ -451,11 +562,8 @@ func (d *schemaDeriver) deriveType(t reflect.Type, isRoot bool) (any, error) {
 		return map[string]any{}, nil
 
 	case reflect.Struct:
-		if !isRoot && t == d.rootType {
-			return map[string]any{"$ref": "#"}, nil
-		}
 		if !isRoot && t.Name() != "" {
-			return d.registerNamedDef(t, func() (any, error) {
+			return d.registerNamedDef(t, func(string) (any, error) {
 				return d.deriveStruct(t)
 			})
 		}
@@ -466,14 +574,14 @@ func (d *schemaDeriver) deriveType(t reflect.Type, isRoot bool) (any, error) {
 	}
 }
 
-func (d *schemaDeriver) registerNamedDef(t reflect.Type, build func() (any, error)) (any, error) {
+func (d *schemaDeriver) registerNamedDef(t reflect.Type, build func(defName string) (any, error)) (any, error) {
 	if defName, ok := d.typeToDef[t]; ok {
 		return map[string]any{"$ref": "#/$defs/" + encodeFragment(escapeToken(defName))}, nil
 	}
 	base := defaultSchemaName(t)
 	defName := allocateName(d.usedDefs, base)
 	d.typeToDef[t] = defName
-	schema, err := build()
+	schema, err := build(defName)
 	if err != nil {
 		return nil, err
 	}
@@ -481,8 +589,37 @@ func (d *schemaDeriver) registerNamedDef(t reflect.Type, build func() (any, erro
 	return map[string]any{"$ref": "#/$defs/" + encodeFragment(escapeToken(defName))}, nil
 }
 
+// rebaseLocalReferences rewrites local JSON Pointer refs inside a nested
+// SchemaProvider schema so they stay scoped to that provider's definition
+// instead of pointing at the enclosing Go root type.
+func rebaseLocalReferences(value any, basePointer string) {
+	obj, ok := value.(map[string]any)
+	if !ok {
+		return
+	}
+	if _, hasID := obj["$id"]; hasID {
+		return
+	}
+	for _, keyword := range []string{"$ref", "$dynamicRef"} {
+		if ref, ok := obj[keyword].(string); ok {
+			if fragment, isLocal := strings.CutPrefix(ref, "#"); isLocal {
+				if pointer, decodedOK := decodeFragment(fragment); decodedOK {
+					if pointer == "" {
+						obj[keyword] = "#" + encodeFragment(basePointer)
+					} else if strings.HasPrefix(pointer, "/") && !strings.HasPrefix(pointer, "/components/schemas/") {
+						obj[keyword] = "#" + encodeFragment(basePointer+pointer)
+					}
+				}
+			}
+		}
+	}
+	visitSchemaChildren(obj, func(child any, _ string) {
+		rebaseLocalReferences(child, basePointer)
+	})
+}
+
 func isValidJSONMapKey(k reflect.Type) bool {
-	if k.Implements(textMarshalerTyp) || reflect.PointerTo(k).Implements(textMarshalerTyp) {
+	if k.Implements(textMarshalerTyp) {
 		return true
 	}
 	switch k.Kind() {
@@ -496,11 +633,12 @@ func isValidJSONMapKey(k reflect.Type) bool {
 }
 
 type structFieldSpec struct {
-	name      string
-	field     reflect.StructField
-	omitempty bool
-	omitzero  bool
-	asString  bool
+	name       string
+	field      reflect.StructField
+	omitempty  bool
+	omitzero   bool
+	asString   bool
+	viaPointer bool
 }
 
 func collectStructFields(t reflect.Type) []structFieldSpec {
@@ -515,9 +653,10 @@ func collectStructFields(t reflect.Type) []structFieldSpec {
 	order := 0
 
 	type queueEntry struct {
-		typ     reflect.Type
-		depth   int
-		visited map[reflect.Type]bool
+		typ        reflect.Type
+		depth      int
+		viaPointer bool
+		visited    map[reflect.Type]bool
 	}
 	queue := []queueEntry{{typ: t, depth: 0, visited: map[reflect.Type]bool{t: true}}}
 
@@ -542,8 +681,10 @@ func collectStructFields(t reflect.Type) []structFieldSpec {
 			ft := sf.Type
 			if sf.Anonymous && !tagged {
 				elem := ft
+				embedPtr := false
 				if elem.Kind() == reflect.Pointer {
 					elem = elem.Elem()
+					embedPtr = true
 				}
 				if elem.Kind() == reflect.Struct && elem != timeType {
 					if !cur.visited[elem] {
@@ -553,9 +694,10 @@ func collectStructFields(t reflect.Type) []structFieldSpec {
 						}
 						nextVisited[elem] = true
 						queue = append(queue, queueEntry{
-							typ:     elem,
-							depth:   cur.depth + 1,
-							visited: nextVisited,
+							typ:        elem,
+							depth:      cur.depth + 1,
+							viaPointer: cur.viaPointer || embedPtr,
+							visited:    nextVisited,
 						})
 					}
 					continue
@@ -572,11 +714,12 @@ func collectStructFields(t reflect.Type) []structFieldSpec {
 			}
 			all = append(all, candidate{
 				spec: structFieldSpec{
-					name:      name,
-					field:     sf,
-					omitempty: opts.omitempty,
-					omitzero:  opts.omitzero,
-					asString:  opts.asString,
+					name:       name,
+					field:      sf,
+					omitempty:  opts.omitempty,
+					omitzero:   opts.omitzero,
+					asString:   opts.asString,
+					viaPointer: cur.viaPointer,
 				},
 				depth:  cur.depth,
 				tagged: tagged,
@@ -676,7 +819,22 @@ func (d *schemaDeriver) deriveStruct(t reflect.Type) (any, error) {
 	var required []string
 
 	for _, f := range fields {
-		tagSpec, err := parseOpenAPITag(f.field.Tag.Get("openapi"), f.field.Type)
+		isPointer := f.field.Type.Kind() == reflect.Pointer
+		baseType := f.field.Type
+		if isPointer {
+			baseType = baseType.Elem()
+		}
+		unwrappedBase, err := unwrapPointers(baseType)
+		if err != nil {
+			return nil, fmt.Errorf("%s.%s: %w", t.Name(), f.field.Name, err)
+		}
+		asString := f.asString && isJSONStringEncodable(unwrappedBase)
+
+		tagType := f.field.Type
+		if asString {
+			tagType = reflect.TypeFor[string]()
+		}
+		tagSpec, err := parseOpenAPITag(f.field.Tag.Get("openapi"), tagType)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s.%s: %w", ErrInvalidTag, t.Name(), f.field.Name, err)
 		}
@@ -684,15 +842,10 @@ func (d *schemaDeriver) deriveStruct(t reflect.Type) (any, error) {
 			continue
 		}
 
-		isPointer := f.field.Type.Kind() == reflect.Pointer
 		nullable := isPointer || tagSpec.nullable
-		baseType := f.field.Type
-		if isPointer {
-			baseType = baseType.Elem()
-		}
 
 		var fieldSchema any
-		if f.asString && isJSONStringEncodable(unwrapPointers(baseType)) {
+		if asString {
 			fieldSchema = map[string]any{"type": "string"}
 		} else {
 			fieldSchema, err = d.deriveType(baseType, false)
@@ -709,7 +862,7 @@ func (d *schemaDeriver) deriveStruct(t reflect.Type) (any, error) {
 
 		properties[f.name] = fieldSchema
 
-		isRequired := !isPointer && !f.omitempty && !f.omitzero
+		isRequired := !isPointer && !f.viaPointer && !f.omitempty && !f.omitzero
 		if tagSpec.required {
 			isRequired = true
 		}
@@ -865,7 +1018,10 @@ func parseOpenAPITag(tag string, fieldType reflect.Type) (openapiTagSpec, error)
 		return spec, nil
 	}
 
-	elemType := unwrapPointers(fieldType)
+	elemType, err := unwrapPointers(fieldType)
+	if err != nil {
+		return spec, err
+	}
 	for _, rawPart := range splitTagDirectives(tag) {
 		part := strings.TrimSpace(rawPart)
 		if part == "" {

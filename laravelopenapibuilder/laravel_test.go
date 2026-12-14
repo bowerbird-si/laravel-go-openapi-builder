@@ -307,6 +307,65 @@ func TestValidatesBeforeMutatingDocumentOrRegisteringRoute(t *testing.T) {
 	if err := laravelopenapibuilder.ServeOpenAPIJSON(nil, "/openapi.json", openapibuilder.NewDocument("Library", "1.0")); !errors.Is(err, laravelopenapibuilder.ErrNilRouter) {
 		t.Fatalf("nil router ServeOpenAPIJSON err = %v", err)
 	}
+	var typedNilRouter *routing.Router
+	if _, err := laravelopenapibuilder.ImportRoutes(openapibuilder.NewDocument("Library", "1.0"), typedNilRouter, laravelopenapibuilder.NewRouteImportOptions()); !errors.Is(err, laravelopenapibuilder.ErrNilRouter) {
+		t.Fatalf("typed-nil router ImportRoutes err = %v, want ErrNilRouter", err)
+	}
+}
+
+func TestExcludeAndIncludeNonASCIIPrefix(t *testing.T) {
+	router := routing.New()
+	router.Get("/api/café", okHandler("cafe"))
+	router.Get("/api/café/menu", okHandler("menu"))
+	router.Get("/api/books", okHandler("books"))
+
+	// Exclude using unencoded UTF-8 prefix.
+	doc1 := openapibuilder.NewDocument("Library", "1.0")
+	count, err := laravelopenapibuilder.ImportRoutes(
+		doc1,
+		router,
+		laravelopenapibuilder.NewRouteImportOptions().WithPrefix("/api").ExcludePrefix("/api/café"),
+	)
+	if err != nil {
+		t.Fatalf("ImportRoutes exclude UTF-8: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("count = %d, want 1", count)
+	}
+	if _, exists := doc1.Paths["/api/caf%C3%A9"]; exists {
+		t.Fatalf("expected /api/café to be excluded")
+	}
+	if _, exists := doc1.Paths["/api/caf%C3%A9/menu"]; exists {
+		t.Fatalf("expected /api/café/menu to be excluded")
+	}
+
+	// Exclude using already percent-encoded prefix.
+	doc2 := openapibuilder.NewDocument("Library", "1.0")
+	count2, err := laravelopenapibuilder.ImportRoutes(
+		doc2,
+		router,
+		laravelopenapibuilder.NewRouteImportOptions().WithPrefix("/api").ExcludePrefix("/api/caf%C3%A9"),
+	)
+	if err != nil {
+		t.Fatalf("ImportRoutes exclude percent-encoded: %v", err)
+	}
+	if count2 != 1 {
+		t.Fatalf("count2 = %d, want 1", count2)
+	}
+
+	// Include using unencoded UTF-8 prefix.
+	doc3 := openapibuilder.NewDocument("Library", "1.0")
+	count3, err := laravelopenapibuilder.ImportRoutes(
+		doc3,
+		router,
+		laravelopenapibuilder.NewRouteImportOptions().WithPrefix("/api/café"),
+	)
+	if err != nil {
+		t.Fatalf("ImportRoutes include UTF-8: %v", err)
+	}
+	if count3 != 2 {
+		t.Fatalf("count3 = %d, want 2", count3)
+	}
 }
 
 func TestIntrospectsLaravelAppAndServesOverHTTP(t *testing.T) {

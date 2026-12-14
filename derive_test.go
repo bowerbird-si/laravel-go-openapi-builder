@@ -419,3 +419,172 @@ func TestDerivesGenericStructName(t *testing.T) {
 	}
 	assertValidOpenAPI31(t, out)
 }
+
+type recursiveList []recursiveList
+type recursiveMap map[string]recursiveMap
+type cyclicPointer *cyclicPointer
+
+type outerRecursive struct {
+	List recursiveList `json:"list"`
+	Dict recursiveMap  `json:"dict"`
+}
+
+func TestRecursiveSliceMapPointerAndInterfaceRegistration(t *testing.T) {
+	doc := openapibuilder.NewDocument("Recursive", "1.0")
+	listName, err := openapibuilder.RegisterSchema[recursiveList](doc)
+	if err != nil {
+		t.Fatalf("RegisterSchema[recursiveList]: %v", err)
+	}
+	listSchema := doc.Components.Schemas[listName].(map[string]any)
+	if got := listSchema["items"].(map[string]any)["$ref"]; got != "#/components/schemas/"+listName {
+		t.Fatalf("recursiveList items $ref = %v", got)
+	}
+
+	if _, err := openapibuilder.RegisterSchema[outerRecursive](doc); err != nil {
+		t.Fatalf("RegisterSchema[outerRecursive]: %v", err)
+	}
+	if _, err := openapibuilder.RegisterSchema[cyclicPointer](doc); !errors.Is(err, openapibuilder.ErrInvalidSchemaType) {
+		t.Fatalf("cyclicPointer err = %v, want ErrInvalidSchemaType", err)
+	}
+	if _, err := openapibuilder.RegisterSchema[openapibuilder.SchemaNamer](doc); err != nil {
+		t.Fatalf("RegisterSchema[SchemaNamer]: %v", err)
+	}
+	if _, err := openapibuilder.RegisterSchema[openapibuilder.SchemaProvider](doc); err != nil {
+		t.Fatalf("RegisterSchema[SchemaProvider]: %v", err)
+	}
+
+	out, err := doc.ToJSON()
+	if err != nil {
+		t.Fatalf("ToJSON: %v", err)
+	}
+	assertValidOpenAPI31(t, out)
+}
+
+type scopedNestedProvider struct{}
+
+func (scopedNestedProvider) OpenAPISchemaName() string { return "ScopedNode" }
+
+func (scopedNestedProvider) OpenAPISchema() any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"self":  map[string]any{"$ref": "#"},
+			"item":  map[string]any{"$ref": "#/$defs/Item"},
+			"exact": map[string]any{"const": int64(9007199254740993)},
+		},
+		"$defs": map[string]any{
+			"Item": map[string]any{"type": "string"},
+		},
+	}
+}
+
+type invalidStringProvider struct{}
+
+func (invalidStringProvider) OpenAPISchema() any { return "not-a-schema" }
+
+type outerWithScopedProvider struct {
+	Node scopedNestedProvider `json:"node"`
+}
+
+func TestNestedSchemaProviderScopeExactNumbersAndValidation(t *testing.T) {
+	doc := openapibuilder.NewDocument("Scoped", "1.0")
+	outerName, err := openapibuilder.RegisterSchema[outerWithScopedProvider](doc)
+	if err != nil {
+		t.Fatalf("RegisterSchema[outerWithScopedProvider]: %v", err)
+	}
+	node := doc.Components.Schemas["ScopedNode"].(map[string]any)
+	props := node["properties"].(map[string]any)
+	if got := props["self"].(map[string]any)["$ref"]; got != "#/components/schemas/ScopedNode" {
+		t.Fatalf("self $ref = %v, want #/components/schemas/ScopedNode (not %s)", got, outerName)
+	}
+	if got := props["item"].(map[string]any)["$ref"]; got != "#/components/schemas/Item" {
+		t.Fatalf("item $ref = %v, want #/components/schemas/Item", got)
+	}
+	if _, exists := doc.Components.Schemas["Item"]; !exists {
+		t.Fatalf("expected Item to be hoisted into components.schemas")
+	}
+
+	out, err := doc.ToJSON()
+	if err != nil {
+		t.Fatalf("ToJSON: %v", err)
+	}
+	if !strings.Contains(out, "9007199254740993") {
+		t.Fatalf("expected exact 64-bit integer 9007199254740993 to be preserved: %s", out)
+	}
+	assertValidOpenAPI31(t, out)
+
+	if _, err := openapibuilder.RegisterSchema[invalidStringProvider](doc); !errors.Is(err, openapibuilder.ErrInvalidSchemaType) {
+		t.Fatalf("invalidStringProvider err = %v, want ErrInvalidSchemaType", err)
+	}
+}
+
+type valueTextKey struct{}
+
+func (valueTextKey) MarshalText() ([]byte, error) { return []byte("k"), nil }
+
+type ptrTextKey struct{}
+
+func (*ptrTextKey) MarshalText() ([]byte, error) { return []byte("k"), nil }
+
+type embeddedOptional struct {
+	Code string `json:"code"`
+}
+
+type jsonFidelityStruct struct {
+	*embeddedOptional
+	Count int                  `json:"count,string" openapi:"enum=1|2,default=1,example=2"`
+	Good  map[valueTextKey]int `json:"good,omitempty"`
+}
+
+func TestReflectionMatchesEncodingJSONFidelity(t *testing.T) {
+	// Confirm encoding/json marshals nil embedded pointer as {} and ,string as "1".
+	marshaled, err := json.Marshal(jsonFidelityStruct{Count: 1})
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	if string(marshaled) != `{"count":"1"}` {
+		t.Fatalf("unexpected json.Marshal output: %s", marshaled)
+	}
+
+	doc := openapibuilder.NewDocument("Fidelity", "1.0")
+	name, err := openapibuilder.RegisterSchema[jsonFidelityStruct](doc)
+	if err != nil {
+		t.Fatalf("RegisterSchema: %v", err)
+	}
+	schema := doc.Components.Schemas[name].(map[string]any)
+	// "code" is promoted through *embeddedOptional so it must not be required.
+	if !reflect.DeepEqual(schema["required"], []string{"count"}) {
+		t.Fatalf("required = %#v, want [count]", schema["required"])
+	}
+	countProp := schema["properties"].(map[string]any)["count"].(map[string]any)
+	if countProp["type"] != "string" {
+		t.Fatalf("count type = %v, want string", countProp["type"])
+	}
+	if !reflect.DeepEqual(countProp["enum"], []any{"1", "2"}) {
+		t.Fatalf("count enum = %#v, want [\"1\" \"2\"]", countProp["enum"])
+	}
+	if countProp["default"] != "1" {
+		t.Fatalf("count default = %#v, want \"1\"", countProp["default"])
+	}
+	if !reflect.DeepEqual(countProp["examples"], []any{"2"}) {
+		t.Fatalf("count examples = %#v, want [\"2\"]", countProp["examples"])
+	}
+
+	// Pointer-receiver-only TextMarshaler map key fails encoding/json and must fail derivation.
+	//lint:ignore SA1026 verifies encoding/json rejects pointer-only TextMarshaler map keys
+	if _, err := json.Marshal(map[ptrTextKey]int{{}: 1}); err == nil {
+		t.Fatalf("expected encoding/json to reject pointer-only TextMarshaler map key")
+	}
+	type badPtrKeyMap struct {
+		Bad map[ptrTextKey]int `json:"bad"`
+	}
+	if _, err := openapibuilder.RegisterSchema[badPtrKeyMap](doc); !errors.Is(err, openapibuilder.ErrInvalidSchemaType) {
+		t.Fatalf("badPtrKeyMap err = %v, want ErrInvalidSchemaType", err)
+	}
+
+	out, err := doc.ToJSON()
+	if err != nil {
+		t.Fatalf("ToJSON: %v", err)
+	}
+	assertValidOpenAPI31(t, out)
+}

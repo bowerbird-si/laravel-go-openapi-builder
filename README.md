@@ -80,7 +80,7 @@ Import `github.com/bowerbird-si/laravel-go-openapi-builder` for the framework-fr
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-29 tests (counted by `kit readme`)
+36 tests (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->

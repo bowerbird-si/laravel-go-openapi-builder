@@ -30,8 +30,8 @@ The authority on what `laravel-go-openapi-builder` does. Change it in the same p
 ## Behaviour at the edges
 
 - All validation and derivation errors wrap exported sentinel errors (`ErrNilDocument`, `ErrEmptyTitle`, `ErrEmptyVersion`, `ErrInvalidLicense`, `ErrInvalidPath`, `ErrDuplicatePathTemplateParameter`, `ErrConflictingPaths`, `ErrMissingPathParameter`, `ErrExtraPathParameter`, `ErrOptionalPathParameter`, `ErrDuplicateParameter`, `ErrInvalidParameterLocation`, `ErrDuplicateOperationID`, `ErrEmptyResponses`, `ErrInvalidStatusCode`, `ErrEmptyRequestContent`, `ErrDanglingSchemaRef`, `ErrMissingSecurityScheme`, `ErrInvalidSecurityScheme`, `ErrInvalidComponentName`, `ErrUnsupportedMethod`, `ErrInvalidSchemaType`, `ErrInvalidTag`, `ErrSerialization`, and `laravelopenapibuilder.ErrNilRouter`) for matching with `errors.Is`.
-- Generated documents are verified in tests against the official OpenAPI 3.1.0 JSON Schema meta-schema (`testdata/oas31/`).
-- No network calls or telemetry occur at runtime or during tests.
+- Generated documents are verified in tests against the official OpenAPI 3.1.0 JSON Schema meta-schema (`testdata/oas31/`), checking structural OpenAPI 3.1.0 document validity (including that Schema Objects are JSON objects or booleans).
+- No external network calls or telemetry occur at runtime or during tests (the HTTP integration test binds a local loopback `httptest.NewServer`).
 
 ## Out of scope for v0.1.0
 

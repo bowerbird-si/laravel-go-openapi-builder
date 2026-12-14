@@ -4,7 +4,7 @@ Derive Draft 2020-12 JSON Schemas directly from Go struct types using reflection
 
 ## Registering Go types
 
-Use the generic helpers `RegisterSchema[T](doc)` and `RegisterSchemaNamed[T](doc, name)`, or the value/type methods `doc.RegisterSchema(v)`, `doc.RegisterSchemaNamed(name, v)`, and `doc.WithSchema(v)`. Each call returns the assigned component name in `components.schemas`:
+Use the generic helpers `RegisterSchema[T](doc)` and `RegisterSchemaNamed[T](doc, name)`, or the value/type methods `doc.RegisterSchema(v)` and `doc.RegisterSchemaNamed(name, v)` to return the assigned component name in `components.schemas`. For fluent chaining when you do not need the returned name, call `doc.WithSchema(v)` (which returns `(*Document, error)`):
 
 ```go
 doc := openapibuilder.NewDocument("Library", "1.0")
@@ -37,7 +37,8 @@ When a component name is already taken (for either the root type or a hoisted ne
 | `[]T` | `{"type": "array", "items": <T>}` |
 | `[N]T` | `{"type": "array", "items": <T>, "minItems": N, "maxItems": N}` |
 | `map[K]V` (`string`, integer, or `encoding.TextMarshaler` key) | `{"type": "object", "additionalProperties": <V>}` |
-| `*T` (field) | `{"type": ["<t>", "null"]}` for simple primitives, or `{"anyOf": [<T>, {"type": "null"}]}` for `$ref`, `enum`, and composite schemas |
+| `*T` (top-level registration) | Unwrapped to the underlying `T` schema (`(*Book)(nil)` registers the `Book` object schema) |
+| `*T` (struct field) | `{"type": ["<t>", "null"]}` for simple primitives, or `{"anyOf": [<T>, {"type": "null"}]}` for `$ref`, `enum`, and composite schemas |
 | Named `struct` (nested) | Hoisted into `components.schemas` and referenced with `{"$ref": "#/components/schemas/<Name>"}` |
 | Self-recursive or mutually recursive `struct` | Rewritten to `#/components/schemas/<AssignedName>` |
 
@@ -52,7 +53,7 @@ Field names and requiredness follow Go's `encoding/json` rules:
 - `json:"-,"` uses the literal property name `"-"`.
 - `json:",omitempty"` and `json:",omitzero"` omit the field from `required` unless `openapi:"required"` is set.
 - `json:",string"` maps scalar boolean, integer, float, and string fields to `{"type": "string"}`.
-- Embedded (anonymous) structs without an explicit `json` name flatten their exported fields with Go's standard depth and shadowing rules.
+- Embedded (anonymous) structs without an explicit `json` name flatten their exported fields with Go's standard depth and shadowing rules. Fields promoted through an embedded pointer (`*Base`) default to optional (omitted from `required`) unless `openapi:"required"` is set.
 - Unexported fields are skipped.
 
 ## `openapi` struct tags
