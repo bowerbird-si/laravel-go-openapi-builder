@@ -1,0 +1,106 @@
+tagline = "OpenAPI 3.1 document builder with Go reflection JSON Schema derivation and Laravel for Go route introspection."
+lead = "Builds validated, deterministic OpenAPI 3.1.0 documents in Go with reflection-based Draft 2020-12 JSON Schema derivation (json and openapi struct tags) and Laravel for Go v0.3 route introspection and JSON serving."
+install = "go get github.com/bowerbird-si/laravel-go-openapi-builder"
+
+[[feature]]
+title = "Validated OpenAPI 3.1.0"
+text = "Deterministic JSON output with structural validation for path templates, required path parameters, unique operationIds, local schema refs, and security schemes, verified against the OpenAPI 3.1.0 meta-schema."
+
+[[feature]]
+title = "Reflection JSON Schema Derivation"
+text = "Derive Draft 2020-12 schemas from Go structs with json and openapi struct tags, hoist nested $defs into components.schemas, handle recursive types, and customize schemas via SchemaProvider."
+
+[[feature]]
+title = "Laravel for Go v0.3 Route Introspection"
+text = "Import routes from *laravel.App or *routing.Router with prefix and exclusion filters, optional parameter expansion, automatic operationIds, and preservation of manual operations."
+
+[[feature]]
+title = "Stdlib Core and Pre-Rendered Serving"
+text = "The root openapibuilder package uses only the Go standard library and includes net/http Handler(). The laravelopenapibuilder adapter adds OpenAPIResponse and ServeOpenAPIJSON."
+
+[[example]]
+title = "Import Laravel Routes and Derive Schemas"
+text = "Introspect a Laravel for Go v0.3 router, register Go struct schemas, enrich an operation, and emit validated OpenAPI 3.1.0 JSON."
+lang = "go"
+code = """
+package main
+
+import (
+	"fmt"
+
+	"go.laravel.com/routing"
+	"go.laravel.com/web"
+
+	openapibuilder "github.com/bowerbird-si/laravel-go-openapi-builder"
+	"github.com/bowerbird-si/laravel-go-openapi-builder/laravelopenapibuilder"
+)
+
+type NewBook struct {
+	Title string `json:"title" openapi:"minLength=1"`
+}
+
+type Book struct {
+	ID    uint64 `json:"id"`
+	Title string `json:"title"`
+}
+
+func main() {
+	router := routing.New()
+	router.Get("/api/books/{id}", func(*web.Request) *web.Response { return web.Text("book") })
+	router.Post("/api/books", func(*web.Request) *web.Response { return web.Text("created") })
+
+	doc := openapibuilder.NewDocument("Library", "1.0")
+	_, _ = laravelopenapibuilder.ImportRoutes(
+		doc,
+		router,
+		laravelopenapibuilder.NewRouteImportOptions().WithPrefix("/api").WithDefaultTag("Books"),
+	)
+	inputRef, _ := openapibuilder.RegisterSchema[NewBook](doc)
+	bookRef, _ := openapibuilder.RegisterSchema[Book](doc)
+	if create := doc.Operation(openapibuilder.MethodPost, "/api/books"); create != nil {
+		create.Summary = "Add a book"
+		create.RequestBody = openapibuilder.JSONRequestBodyRef(inputRef).WithRequired(true)
+		create.Responses = map[string]*openapibuilder.Response{
+			"201": openapibuilder.JSONResponseRef("Created", bookRef),
+		}
+	}
+
+	out, _ := doc.ToJSON()
+	fmt.Printf("%d bytes\n", len(out))
+}
+"""
+
+[[example]]
+title = "Standalone Document with net/http"
+text = "Build a validated OpenAPI 3.1.0 document and mount it on http.ServeMux using only the framework-free root package."
+lang = "go"
+code = """
+package main
+
+import (
+	"net/http"
+
+	openapibuilder "github.com/bowerbird-si/laravel-go-openapi-builder"
+)
+
+type Book struct {
+	ID    uint64 `json:"id"`
+	Title string `json:"title" openapi:"minLength=1"`
+}
+
+func main() {
+	doc := openapibuilder.NewDocument("Library", "1.0")
+	bookRef, _ := openapibuilder.RegisterSchema[Book](doc)
+	doc.AddOperation(
+		openapibuilder.MethodGet,
+		"/books",
+		openapibuilder.NewOperation().
+			WithTag("Books").
+			WithSummary("List books").
+			WithResponse("200", openapibuilder.JSONResponseRef("OK", bookRef)),
+	)
+
+	handler, _ := doc.Handler()
+	http.Handle("/openapi.json", handler)
+}
+"""
