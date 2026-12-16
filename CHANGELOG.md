@@ -6,6 +6,12 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-16
+
+### Added
+
+- Runnable `Example*` functions in `example_test.go` covering `NewContact`, `NewLicense`, `NewServer`, `NewTag`, `BearerJWT`, `NewOperation`, `NewParameter`, `NewResponse`, and `Document.Handler`.
+
 ## [0.1.0] - 2026-12-15
 
 ### Added
