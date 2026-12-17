@@ -4,7 +4,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-go-openapi-builder/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-go-openapi-builder/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![Go reference](https://img.shields.io/badge/pkg.go.dev-reference-blue?style=flat&logo=go)](https://pkg.go.dev/github.com/bowerbird-si/laravel-go-openapi-builder) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://oss.bowerbird.si/go-openapi-builder/) [![Go 1.27](https://img.shields.io/badge/Go-1.27-blue?style=flat&logo=go)](#compatibility) [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue?style=flat)](LICENSE)
 <!-- /kit:badges -->
 
-OpenAPI 3.1 document builder with Draft 2020-12 JSON Schema derivation from Go struct types and Laravel for Go v0.3 route introspection and JSON serving.
+OpenAPI 3.1 document builder with Draft 2020-12 JSON Schema derivation from Go struct types and Laravel for Go v0.4 route introspection and JSON serving.
 
 ## Quick start
 
@@ -58,11 +58,11 @@ func Example() {
 }
 ```
 
-The same code is in [`example_test.go`](example_test.go); CI compiles and runs it. See [`laravelopenapibuilder/example_test.go`](laravelopenapibuilder/example_test.go) for introspecting Laravel for Go v0.3 routes and enriching operations with derived schemas.
+The same code is in [`example_test.go`](example_test.go); CI compiles and runs it. See [`laravelopenapibuilder/example_test.go`](laravelopenapibuilder/example_test.go) for introspecting Laravel for Go v0.4 routes and enriching operations with derived schemas.
 
 ## Installation and configuration
 
-Import `github.com/bowerbird-si/laravel-go-openapi-builder` for the framework-free OpenAPI 3.1.0 document builder, structural validator, reflection JSON Schema deriver, and `net/http` handler (Go standard library only at runtime). Import `github.com/bowerbird-si/laravel-go-openapi-builder/laravelopenapibuilder` for Laravel for Go v0.3 route introspection (`ImportRoutes`) and `/openapi.json` serving (`ServeOpenAPIJSON`, `OpenAPIResponse`).
+Import `github.com/bowerbird-si/laravel-go-openapi-builder` for the framework-free OpenAPI 3.1.0 document builder, structural validator, reflection JSON Schema deriver, and `net/http` handler (Go standard library only at runtime). Import `github.com/bowerbird-si/laravel-go-openapi-builder/laravelopenapibuilder` for Laravel for Go v0.4 route introspection (`ImportRoutes`) and `/openapi.json` serving (`ServeOpenAPIJSON`, `OpenAPIResponse`).
 
 - [Documentation index](docs/index.md)
 - [Getting started](docs/getting-started.md) — installation, Laravel route introspection, and schema derivation
@@ -76,7 +76,7 @@ Import `github.com/bowerbird-si/laravel-go-openapi-builder` for the framework-fr
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-openapi-builder` | `go.laravel.com` v0.3.0 | v0.3.0 | v0.3.0 | 1.27 |
+| `github.com/bowerbird-si/laravel-go-openapi-builder` | `go.laravel.com` v0.4.0 | v0.4.0 | v0.4.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->

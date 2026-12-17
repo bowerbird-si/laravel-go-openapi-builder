@@ -1,5 +1,5 @@
 tagline = "OpenAPI 3.1 document builder with Go reflection JSON Schema derivation and Laravel for Go route introspection."
-lead = "Builds validated, deterministic OpenAPI 3.1.0 documents in Go with reflection-based Draft 2020-12 JSON Schema derivation (json and openapi struct tags) and Laravel for Go v0.3 route introspection and JSON serving."
+lead = "Builds validated, deterministic OpenAPI 3.1.0 documents in Go with reflection-based Draft 2020-12 JSON Schema derivation (json and openapi struct tags) and Laravel for Go v0.4 route introspection and JSON serving."
 install = "go get github.com/bowerbird-si/laravel-go-openapi-builder"
 
 [[feature]]
@@ -11,7 +11,7 @@ title = "Reflection JSON Schema Derivation"
 text = "Derive Draft 2020-12 schemas from Go structs with json and openapi struct tags, hoist nested $defs into components.schemas, handle recursive types, and customize schemas via SchemaProvider."
 
 [[feature]]
-title = "Laravel for Go v0.3 Route Introspection"
+title = "Laravel for Go v0.4 Route Introspection"
 text = "Import routes from *laravel.App or *routing.Router with prefix and exclusion filters, optional parameter expansion, automatic operationIds, and preservation of manual operations."
 
 [[feature]]
@@ -20,7 +20,7 @@ text = "The root openapibuilder package uses only the Go standard library and in
 
 [[example]]
 title = "Import Laravel Routes and Derive Schemas"
-text = "Introspect a Laravel for Go v0.3 router, register Go struct schemas, enrich an operation, and emit validated OpenAPI 3.1.0 JSON."
+text = "Introspect a Laravel for Go v0.4 router, register Go struct schemas, enrich an operation, and emit validated OpenAPI 3.1.0 JSON."
 lang = "go"
 code = '''
 package main

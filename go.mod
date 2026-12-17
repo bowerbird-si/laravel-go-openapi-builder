@@ -9,7 +9,7 @@ toolchain go1.27.5
 
 require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	go.laravel.com v0.3.0
+	go.laravel.com v0.4.0
 )
 
 require (

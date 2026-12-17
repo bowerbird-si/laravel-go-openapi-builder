@@ -1,6 +1,6 @@
 # laravel-go-openapi-builder
 
-Build and validate OpenAPI 3.1.0 documents in Go with reflection JSON Schema derivation and Laravel for Go v0.3 route introspection.
+Build and validate OpenAPI 3.1.0 documents in Go with reflection JSON Schema derivation and Laravel for Go v0.4 route introspection.
 
 Community package, not affiliated with Laravel.
 
