@@ -4,7 +4,7 @@ The authority on what `laravel-go-openapi-builder` does. Change it in the same p
 
 ## Purpose
 
-`laravel-go-openapi-builder` builds and validates OpenAPI 3.1.0 documents in Go with reflection-based Draft 2020-12 JSON Schema derivation and Laravel for Go v0.3 route introspection and JSON serving.
+`laravel-go-openapi-builder` builds and validates OpenAPI 3.1.0 documents in Go with reflection-based Draft 2020-12 JSON Schema derivation and Laravel for Go v0.7 route introspection and JSON serving.
 
 ## Scope for v0.1.0
 
@@ -21,7 +21,7 @@ The authority on what `laravel-go-openapi-builder` does. Change it in the same p
    - Supports `SchemaProvider` (`OpenAPISchema() any`) and `SchemaNamer` (`OpenAPISchemaName() string`) for custom schemas and component names.
    - Strips `$schema`, hoists nested `$defs` into `components.schemas`, preserves embedded `$id` resources and their explicit `$schema` dialect, rewrites local `#` / `#/$defs/...` references (including percent-encoded suffixes) to `#/components/schemas/...`, ignores literal `examples`, and allocates deterministic `_2`, `_3`, ... suffixes on component-name collisions.
 
-3. **Laravel for Go v0.3 route introspection and serving (`laravelopenapibuilder`)**
+3. **Laravel for Go v0.7 route introspection and serving (`laravelopenapibuilder`)**
    - `RouteSource` interface (`Routes() []web.Route`) satisfied by both `*laravel.App` and `*routing.Router`.
    - `ImportRoutes` and `ImportRouteList` inspect routes with `RouteImportOptions` (`WithPrefix`, `ExcludePrefix`, `IncludeHead`, `WithDefaultTag`, `OverwriteExisting`).
    - Expands trailing optional path parameters (`{year?}/{month?}`) into separate OpenAPI paths, strips `:field` model-binding suffixes (`{book:slug}`), percent-encodes non-ASCII and escaped-brace static segments, skips catch-all wildcards (`{path...}`, `{*path}`, `*rest`) and Laravel fallback routes (`/{fallback...}`), assigns unique `operationId`s, preserves existing manual operations by default, and validates atomically before mutating the document.
@@ -38,7 +38,7 @@ The authority on what `laravel-go-openapi-builder` does. Change it in the same p
 - Embedded Swagger UI or Redoc HTML bundles (serve `/openapi.json` to your viewer).
 - YAML serialization (JSON is native OpenAPI 3.1.0 and avoids parser dependencies).
 - Automatic request/response body type extraction from arbitrary `web.Handler` closures (enrich imported operations via `Document.Operation(method, path)`).
-- Reading `Route.Where(...)` parameter constraints from `go.laravel.com/routing` (not exposed on `web.Route` in v0.3.0).
+- Reading `Route.Where(...)` parameter constraints from `go.laravel.com/routing` (not exposed on `web.Route` in v0.7.0).
 
 ## Companion package
 

@@ -1,11 +1,11 @@
 # Getting started
 
-Install `laravel-go-openapi-builder`, introspect routes from a Laravel for Go v0.4 router or application, derive Draft 2020-12 JSON Schemas from Go structs, and emit validated OpenAPI 3.1.0 JSON.
+Install `laravel-go-openapi-builder`, introspect routes from a Laravel for Go v0.7 router or application, derive Draft 2020-12 JSON Schemas from Go structs, and emit validated OpenAPI 3.1.0 JSON.
 
 ## Requirements
 
 - Go **1.27** or newer
-- `go.laravel.com` **v0.3.0** when using the `laravelopenapibuilder` subpackage (the root `openapibuilder` package uses only the Go standard library)
+- `go.laravel.com` **v0.7.0** when using the `laravelopenapibuilder` subpackage (the root `openapibuilder` package uses only the Go standard library)
 
 ## Installation
 
